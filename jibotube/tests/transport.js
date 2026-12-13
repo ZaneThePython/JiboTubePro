@@ -51,6 +51,41 @@ module.exports = function (load) {
             assert.strictEqual(info.videoMime, good.mimeType); assert.strictEqual(info.audioMime, audio.mimeType);
             assert.strictEqual(info.height, 480); assert.strictEqual(info.status, 'format_fallback');
             assert(info.video.indexOf('/stream/abcdefghijk/video') === 0);
+        }).then(() => {
+            // The player keeps a response paused for as long as it is far enough ahead
+            // (or paused by the user); the proxy must wait for drain, not give up.
+            const fragment = Buffer.alloc(1024); fragment.writeUInt32BE(1024, 0); fragment.write('free', 4);
+            const proxied = load('helper/lib/stream.js', {
+                './yt': { video: () => Promise.resolve({ title: 'Test', duration: 10, formats: { video: good } }) },
+                './util': Object.assign({}, util, { requestBuffer: (url, options) => {
+                    const range = options.headers.Range.slice(6);
+                    const body = range === '0-0' ? Buffer.alloc(1) : range === '1-44' ? sidx : fragment;
+                    return Promise.resolve({ status: 206, headers: { 'content-range': 'bytes ' + range + '/2048' }, buffer: body });
+                } })
+            });
+            const request = new EventEmitter(); request.method = 'GET';
+            const response = new EventEmitter(); let written = 0;
+            response.writeHead = () => {}; response.write = part => { written += part.length; return false; };
+            response.destroy = () => { response.destroyed = true; }; response.end = () => { response.ended = true; };
+            const realTimeout = global.setTimeout;
+            global.setTimeout = (fn, ms) => ms >= 10000 ? (fn(), 0) : realTimeout(fn, ms); // any long deadline expires at once
+            const drains = setInterval(() => response.emit('drain'), 5);
+            return proxied.proxy('abcdefghijk', 'video', 0, 0, request, response).then(() => {
+                global.setTimeout = realTimeout; clearInterval(drains);
+                assert(!response.destroyed && response.ended); assert.strictEqual(written, 1 + 1024);
+            }, error => { global.setTimeout = realTimeout; clearInterval(drains); throw error; });
+        }).then(() => {
+            // ...and the helper's 30 s idle-socket timeout must not cut a paused stream.
+            const config = Object.assign({}, require('../helper/lib/config'), { port: 18701, token: 'b'.repeat(48), cacheDir: require('path').join(require('os').tmpdir(), 'jibotube-idle-test') });
+            let idle = null;
+            const server = load('helper/server.js', { './lib/config': config, './lib/stream': { proxy: (id, kind, frag, start, request, response) => {
+                idle = 'timeout' in request.socket ? request.socket.timeout : request.socket._idleTimeout; // Node 13+ : Node 6
+                response.end(); return Promise.resolve();
+            } } });
+            const listening = server.start();
+            return new Promise((resolve, reject) => listening.once('listening', () => require('http').get({ hostname: '127.0.0.1', port: 18701, path: '/stream/abcdefghijk/video', headers: { 'X-JiboTube-Token': config.token } }, res => {
+                res.resume(); res.on('end', resolve);
+            }).on('error', reject))).then(() => { server.stop(); assert(idle != null && idle <= 0, 'stream socket idle timeout ' + idle); });
         });
-    }).then(() => { client.close(); assert(pendingTimers.every(timer => timer.cleared)); console.log('PASS total client deadline, retryability, aborted bodies, indexed-format fallback and buffered-player codec contract'); });
+    }).then(() => { client.close(); assert(pendingTimers.every(timer => timer.cleared)); console.log('PASS total client deadline, retryability, aborted bodies, indexed-format fallback, buffered-player codec contract and unhurried proxy backpressure'); });
 };

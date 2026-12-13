@@ -567,22 +567,15 @@ function _proxyOwned() {
         return _ref.apply(this, arguments);
       };
     }();
+    // No deadline: the player holds the response paused while it is 20 s ahead or
+    // paused by the user, and it closes the socket itself when it is done.
     const drained = function () {
       return new Promise(function (resolve) {
-        let timer = null;
         const done = function () {
-          clearTimeout(timer);
           response.removeListener('drain', done);
           response.removeListener('close', done);
           resolve();
         };
-        timer = setTimeout(function () {
-          session.close();
-          try {
-            response.destroy();
-          } catch (_) {}
-          done();
-        }, 15000);
         response.on('drain', done);
         response.on('close', done);
       });

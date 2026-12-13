@@ -359,7 +359,10 @@ function start() {
     }
     activeRequests++;
     let released = false;
-    const deadline = /^\/stream\//.test(request.url) ? null : setTimeout(function () {
+    const streaming = /^\/stream\//.test(request.url);
+    // The player pauses a stream's download for minutes (20 s ahead, user pause); it closes the socket itself.
+    if (streaming) request.socket.setTimeout(0);
+    const deadline = streaming ? null : setTimeout(function () {
       if (!response.headersSent) sendError(response, 504, 'timeout');else response.destroy();
     }, 40000);
     function release() {

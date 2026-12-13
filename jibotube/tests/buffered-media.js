@@ -52,11 +52,15 @@ module.exports = function () {
         video.ranges = [[0, 25]]; stream.pump(stream.tracks[0]); assert(responses[0].paused);
         media.currentTime = 10; stream.pump(stream.tracks[0]); assert(!responses[0].paused);
         media.currentTime = 20; stream.pump(stream.tracks[0]); assert.deepEqual(video.removals[0], [0, 15]); video.complete();
+        // A complete but still-paused download whose socket closes is not an interruption.
+        responses[1].complete = true; responses[1].emit('aborted'); assert.strictEqual(errors.length, 0);
         responses[0].emit('end'); responses[1].emit('end'); assert.strictEqual(stream.source.readyState, 'ended');
         assert.strictEqual(errors.length, 0);
     } finally { stream.close(); }
     assert(revoked); assert(requests.every(r => r.aborted)); assert(responses.every(r => r.destroyed));
     const failed = new BufferedMedia(media, options, (reason, detail) => errors.push({ reason: reason, detail: detail }));
-    try { failed.source.readyState = 'open'; failed.source.fire('sourceopen'); requests[2].emit('error', Error('connection lost')); assert.strictEqual(errors[0].reason, 'media_buffer'); }
+    try { failed.source.readyState = 'open'; failed.source.fire('sourceopen'); requests[2].emit('error', Error('connection lost')); assert.strictEqual(errors[0].reason, 'media_buffer');
+        const cut = new EventEmitter(); cut.statusCode = 200; requests[3].emit('response', cut); cut.emit('aborted');
+        assert.strictEqual(errors[1].detail, 'Stream download was interrupted'); }
     finally { failed.close(); }
 };

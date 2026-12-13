@@ -55,7 +55,9 @@ class BufferedMedia {
                     this.pump(track);
                 });
                 response.on('end', () => { if (!this.closed) { track.ended = true; this.pump(track); } });
-                response.on('aborted', () => this.error('Stream download was interrupted'));
+                // Node 6 also emits 'aborted' when the server closes the socket after a complete
+                // response that is still paused here (fully downloaded track); its 'end' still follows.
+                response.on('aborted', () => { if (!response.complete) this.error('Stream download was interrupted'); });
                 response.on('error', error => this.error(error.message || String(error)));
             });
             request.on('error', error => this.error(error.message || String(error)));
